@@ -1,3 +1,4 @@
+
 name: Alerta Consulado de España
 
 on:
@@ -15,6 +16,7 @@ jobs:
   revisar:
     runs-on: ubuntu-latest
     timeout-minutes: 4
+
     steps:
       - name: Instalar navegador
         run: |
@@ -46,7 +48,7 @@ jobs:
                       def revisar():
                           texto = page.locator("body").inner_text().lower()
                           campos = page.locator(
-                              'input:visible:enabled:not([readonly]):not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=file])'
+                              'input:visible:enabled:not([readonly]):not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden])'
                           ).count()
 
                           print("Campos detectados:", campos)
@@ -57,17 +59,12 @@ jobs:
                           if "identificador" in texto and campos >= 2:
                               return "disponible"
 
-                          if (
-                              "formulario de inscripción" in texto
-                              and "gobierno de españa" in texto
-                              and campos == 0
-                              and len(texto.split()) < 25
-                          ):
+                          if campos == 0 and "gobierno de españa" in texto:
                               return "vacio"
 
                           return "error"
 
-                      page.wait_for_timeout(12000)
+                      page.wait_for_timeout(15000)
                       primero = revisar()
                       page.wait_for_timeout(3000)
                       segundo = revisar()
@@ -84,7 +81,7 @@ jobs:
           Path("estado.txt").write_text(estado)
           PY
 
-      - name: Generar alerta por Gmail
+      - name: Generar alerta
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -125,14 +122,18 @@ jobs:
             exit 0
           fi
 
-          anterior=$(gh issue list \
-            --state all \
-            --author 'github-actions[bot]' \
-            --limit 50 \
-            --json title \
-            --jq '[.[] | select(.title | startswith("Monitor | "))][0].title // ""')
+          if [ "$estado" != "disponible" ]; then
+            echo "Formulario no disponible. No se envia alerta."
+            exit 0
+          fi
 
-          if [ "$anterior" != "Monitor | $titulo" ]; then
+          existente=$(gh issue list \
+            --state open \
+            --limit 100 \
+            --json title \
+            --jq '[.[] | select(.title == "Monitor | 🟢 POSIBLE APERTURA - FORMULARIO MENORES")] | length')
+
+          if [ "$existente" = "0" ]; then
             gh issue create \
               --title "Monitor | $titulo" \
               --body "$mensaje"
