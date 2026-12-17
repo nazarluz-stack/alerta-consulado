@@ -2,7 +2,7 @@ name: Alerta Consulado de España
 
 on:
   schedule:
-    - - cron: '3,33 * * * *'
+    - cron: '3,33 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,6 @@ jobs:
   revisar:
     runs-on: ubuntu-latest
     timeout-minutes: 4
-
     steps:
       - name: Instalar navegador
         run: |
