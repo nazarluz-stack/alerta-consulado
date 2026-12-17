@@ -1,0 +1,140 @@
+name: Alerta Consulado de España
+
+on:
+  schedule:
+    - cron: '3-59/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: monitor-menores
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - name: Instalar navegador
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+
+      - name: Revisar formulario
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+
+          url = "https://formularioinscripcion.exteriores.gob.es/#/es/solicitudCredencialesCitaPrevia/cordoba/menoresCita"
+
+          estado = "error"
+
+          try:
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(headless=True)
+                  page = browser.new_page()
+
+                  response = page.goto(
+                      url,
+                      wait_until="domcontentloaded",
+                      timeout=45000
+                  )
+
+                  if response and response.ok:
+                      def revisar():
+                          texto = page.locator("body").inner_text().lower()
+                          campos = page.locator(
+                              'input:visible:enabled:not([readonly]):not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=file])'
+                          ).count()
+
+                          print("Campos detectados:", campos)
+
+                          if page.url.rstrip("/") != url:
+                              return "error"
+
+                          if "identificador" in texto and campos >= 2:
+                              return "disponible"
+
+                          if (
+                              "formulario de inscripción" in texto
+                              and "gobierno de españa" in texto
+                              and campos == 0
+                              and len(texto.split()) < 25
+                          ):
+                              return "vacio"
+
+                          return "error"
+
+                      page.wait_for_timeout(12000)
+                      primero = revisar()
+                      page.wait_for_timeout(3000)
+                      segundo = revisar()
+
+                      if primero == segundo:
+                          estado = primero
+
+                  browser.close()
+
+          except Exception as e:
+              print("Error de carga:", str(e))
+
+          print("Estado final:", estado)
+          Path("estado.txt").write_text(estado)
+          PY
+
+      - name: Generar alerta por Gmail
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+
+          estado=$(cat estado.txt)
+
+          url='https://formularioinscripcion.exteriores.gob.es/#/es/solicitudCredencialesCitaPrevia/cordoba/menoresCita'
+
+          hora=$(TZ=America/Argentina/Cordoba date '+%d/%m/%Y %H:%M')
+
+          case "$estado" in
+            disponible)
+              titulo="🟢 POSIBLE APERTURA - FORMULARIO MENORES"
+              ;;
+            vacio)
+              titulo="🟡 Formulario sin campos visibles"
+              ;;
+            error)
+              titulo="🔴 Error de verificación del formulario"
+              ;;
+          esac
+
+          mensaje="Consulado de España en Córdoba
+
+          Fecha y hora argentina: $hora
+
+          Resultado: $titulo
+
+          Acceder al formulario:
+          $url"
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            gh issue create \
+              --title "PRUEBA | $titulo" \
+              --body "$mensaje"
+            exit 0
+          fi
+
+          anterior=$(gh issue list \
+            --state all \
+            --author 'github-actions[bot]' \
+            --limit 50 \
+            --json title \
+            --jq '[.[] | select(.title | startswith("Monitor | "))][0].title // ""')
+
+          if [ "$anterior" != "Monitor | $titulo" ]; then
+            gh issue create \
+              --title "Monitor | $titulo" \
+              --body "$mensaje"
+          fi
